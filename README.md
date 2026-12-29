@@ -1,3 +1,5 @@
+![MoniVCP Social Preview](demo/social-preview.png)
+
 # MoniVCP
 
 [![Release](https://img.shields.io/github/v/release/sabpprook/MoniVCP?display_name=tag)](https://github.com/sabpprook/MoniVCP/releases/latest)
@@ -5,6 +7,14 @@
 [![License: MPL 2.0](https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg)](LICENSE)
 
 輕量級的 Windows 系統匣顯示器工具，透過 **DDC/CI** 直接在電腦上切換螢幕輸入源（如 DisplayPort / HDMI）與開關螢幕電源，免去伸手按螢幕 OSD 按鈕的麻煩。
+
+---
+
+## 介面預覽
+
+| 主控制台（輸入來源與電源切換） | 偏好設定（快捷鍵錄製與日誌開關） |
+| :---: | :---: |
+| ![MoniVCP 主控制台](demo/main.png) | ![MoniVCP 偏好設定](demo/settings.png) |
 
 ---
 
@@ -120,6 +130,10 @@ Get-FileHash .\MoniVCP-v*-win-x64.zip -Algorithm SHA256
 ```text
 MoniVCP/
 ├── .github/workflows/release.yml   # 三架構 CI/CD 建置與發佈流程
+├── demo/                           # 封面圖與介面預覽截圖
+│   ├── main.png
+│   ├── settings.png
+│   └── social-preview.png
 ├── MoniVCP/
 │   ├── Properties/                 # 資源檔與發佈設定
 │   ├── Resources/main.ico          # M // V 多尺寸圖示（16 ~ 256 px）
@@ -127,6 +141,7 @@ MoniVCP/
 │   ├── CapabilitiesCache.cs        # Capabilities 本機快取
 │   ├── CapabilitiesParser.cs       # VCP 0x60 / 0xD6 解析器
 │   ├── ControlCardForm.cs          # Bento 控制台與設定頁
+│   ├── ControlCardForm.Designer.cs # Bento 控制台設計工具檔
 │   ├── DDC.cs                      # 螢幕列舉與 DDC/CI 指令協調
 │   ├── DDCNative.cs                # Win32 / dxva2 / DWM 原生 API
 │   ├── ExpressiveControls.cs       # 削角 HUD 自繪控制項
