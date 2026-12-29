@@ -1,0 +1,182 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: '是否同步建立並發佈 GitHub Release'
+        required: false
+        default: false
+        type: boolean
+      release_tag:
+        description: '選填：發佈標籤（如 v1.0.0）；勾選發佈 Release 時若留空則自動使用專案 Version'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.rid }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rid:
+          - win-x64
+          - win-x86
+          - win-arm64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Resolve version
+        id: meta
+        shell: pwsh
+        run: |
+          [xml]$csproj = Get-Content "MoniVCP/MoniVCP.csproj"
+          $defaultVersion = ($csproj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1)
+          if ([string]::IsNullOrWhiteSpace($defaultVersion)) { $defaultVersion = "1.0.0" }
+
+          $tag = if ("${{ github.ref_type }}" -eq "tag") {
+            "${{ github.ref_name }}"
+          } elseif ("${{ inputs.publish_release }}" -eq "true") {
+            if (-not [string]::IsNullOrWhiteSpace("${{ inputs.release_tag }}")) {
+              "${{ inputs.release_tag }}"
+            } else {
+              "v$defaultVersion"
+            }
+          } else {
+            ""
+          }
+
+          $shortSha = "${{ github.sha }}".Substring(0, 7)
+
+          if (-not [string]::IsNullOrWhiteSpace($tag)) {
+            $cleanVersion = $tag.TrimStart('v')
+            # 取前段純數字版本號供 AssemblyVersion / FileVersion 使用（例如 v1.0.0-beta.1 -> 1.0.0）
+            if ($cleanVersion -match '^(\d+\.\d+\.\d+)') {
+              $assemblyVersion = $Matches[1]
+            } else {
+              $assemblyVersion = $defaultVersion
+            }
+            $infoVersion = "$cleanVersion+$shortSha"
+            $artifactLabel = $tag
+          } else {
+            $assemblyVersion = $defaultVersion
+            $infoVersion = "$defaultVersion+$shortSha"
+            $artifactLabel = "v$defaultVersion"
+          }
+
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "assembly_version=$assemblyVersion" >> $env:GITHUB_OUTPUT
+          "info_version=$infoVersion" >> $env:GITHUB_OUTPUT
+          "artifact_label=$artifactLabel" >> $env:GITHUB_OUTPUT
+
+      - name: Publish Framework-Dependent Single-File EXE (${{ matrix.rid }})
+        shell: pwsh
+        run: |
+          dotnet publish MoniVCP/MoniVCP.csproj `
+            -c Release `
+            -r ${{ matrix.rid }} `
+            --self-contained false `
+            -p:PublishSingleFile=true `
+            -p:DebugType=none `
+            -p:DebugSymbols=false `
+            -p:Version=${{ steps.meta.outputs.assembly_version }} `
+            -p:InformationalVersion=${{ steps.meta.outputs.info_version }} `
+            -p:IncludeSourceRevisionInInformationalVersion=false `
+            -o publish/${{ matrix.rid }}
+
+      - name: Package release archive
+        shell: pwsh
+        run: |
+          $outDir = "artifacts"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          $stageDir = "stage/${{ matrix.rid }}"
+          New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+
+          Copy-Item "publish/${{ matrix.rid }}/MoniVCP.exe" -Destination $stageDir
+          if (Test-Path "README.md") {
+            Copy-Item "README.md" -Destination $stageDir
+          }
+          if (Test-Path "LICENSE") {
+            Copy-Item "LICENSE" -Destination $stageDir
+          }
+
+          $zipName = "MoniVCP-${{ steps.meta.outputs.artifact_label }}-${{ matrix.rid }}.zip"
+          Compress-Archive -Path "$stageDir/*" -DestinationPath "$outDir/$zipName" -Force
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: MoniVCP-${{ matrix.rid }}
+          path: artifacts/*.zip
+          if-no-files-found: error
+
+  release:
+    name: Create GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+    runs-on: windows-latest
+
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Path "release-assets" -Filter "*.zip" | Sort-Object Name
+          $lines = foreach ($file in $files) {
+            $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($file.Name)"
+          }
+          $lines | Set-Content -Path "release-assets/SHA256SUMS.txt" -Encoding UTF8
+
+      - name: Resolve release tag
+        id: rel
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.ref_type }}" -eq "tag") {
+            "${{ github.ref_name }}"
+          } elseif (-not [string]::IsNullOrWhiteSpace("${{ inputs.release_tag }}")) {
+            "${{ inputs.release_tag }}"
+          } else {
+            [xml]$csproj = Get-Content "MoniVCP/MoniVCP.csproj" -ErrorAction SilentlyContinue
+            $defaultVersion = "1.0.0"
+            if ($csproj) {
+              $v = ($csproj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1)
+              if (-not [string]::IsNullOrWhiteSpace($v)) { $defaultVersion = $v }
+            }
+            "v$defaultVersion"
+          }
+          $isPrerelease = $tag -match '-'
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "prerelease=$($isPrerelease.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.rel.outputs.tag }}
+          name: MoniVCP ${{ steps.rel.outputs.tag }}
+          prerelease: ${{ steps.rel.outputs.prerelease }}
+          generate_release_notes: true
+          files: |
+            release-assets/*.zip
+            release-assets/SHA256SUMS.txt
